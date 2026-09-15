@@ -190,42 +190,40 @@ def cmd_login():
     # Step 3: Write code to PTY
     os.write(master, (code + "\n").encode("utf-8"))
 
-    # Step 4: Wait for completion
+    # Step 4: Wait for completion from claude CLI process
     result_buf = ""
     start_time = time.time()
+    success = False
     error_msg = None
 
-    while time.time() - start_time < 20:
-        # Check if login succeeded according to system status
-        st = get_auth_status()
-        if st.get("loggedIn") and not st.get("isExpired"):
-            print(f"{SUCCESS_PREFIX} {json.dumps(st)}", flush=True)
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except Exception:
-                pass
-            os.close(master)
-            sys.exit(0)
-
+    while time.time() - start_time < 30:
         r, _, _ = select.select([master], [], [], 0.5)
         if r:
             try:
                 chunk = os.read(master, 1024).decode("utf-8", errors="replace")
+                if not chunk:
+                    # EOF from child
+                    break
                 result_buf += chunk
                 lower = result_buf.lower()
                 if "invalid code" in lower or "oauth error" in lower or "failed to authenticate" in lower:
-                    error_msg = "Invalid authorization code or authentication rejected"
+                    error_msg = "Invalid authorization code. Please make sure the full code was copied."
+                    break
+                if "logged in as" in lower or "login successful" in lower:
+                    success = True
                     break
             except OSError:
                 break
-        else:
-            ret = os.waitpid(pid, os.WNOHANG)
-            if ret and ret[0] != 0:
-                # Process exited
-                exit_code = os.waitstatus_to_exitcode(ret[1]) if hasattr(os, "waitstatus_to_exitcode") else ret[1]
-                if exit_code != 0 and not error_msg:
-                    error_msg = f"Claude authentication process exited with code {exit_code}"
-                break
+
+        ret = os.waitpid(pid, os.WNOHANG)
+        if ret and ret[0] != 0:
+            exit_code = os.waitstatus_to_exitcode(ret[1]) if hasattr(os, "waitstatus_to_exitcode") else ret[1]
+            if exit_code == 0:
+                success = True
+            else:
+                if not error_msg:
+                    error_msg = f"Claude login process exited with code {exit_code}"
+            break
 
     try:
         os.kill(pid, signal.SIGTERM)
@@ -233,10 +231,11 @@ def cmd_login():
         pass
     os.close(master)
 
-    # Final check of status
-    time.sleep(0.5)
-    st = get_auth_status()
-    if st.get("loggedIn") and not st.get("isExpired"):
+    # Step 5: Report outcome
+    if success:
+        # Fetch verified status once on success
+        time.sleep(0.3)
+        st = get_auth_status()
         print(f"{SUCCESS_PREFIX} {json.dumps(st)}", flush=True)
     elif error_msg:
         print(f"{ERROR_PREFIX} {error_msg}", flush=True)

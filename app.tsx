@@ -41,6 +41,54 @@ function useAuthStatus() {
   return { rpc, status, loading, error, refetch, setStatus };
 }
 
+/** Reusable action buttons for opening OAuth URL or copying it to clipboard */
+function AuthUrlActionButtons({ authUrl, compact }: { authUrl: string; compact?: boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  const copyUrl = () => {
+    navigator.clipboard.writeText(authUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  if (compact) {
+    return (
+      <div className="flex flex-wrap gap-2">
+        <a
+          href={authUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center justify-center rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 h-8 px-3 py-1.5"
+        >
+          1. Tap to Sign In on Claude.com
+        </a>
+        <Button variant="outline" size="sm" onClick={copyUrl} className="h-8 text-xs">
+          <Icon name="Copy" className="size-3.5 mr-1" />
+          {copied ? "Copied!" : "Copy Link"}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      <a
+        href={authUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2"
+      >
+        <Icon name="Zap" className="size-4 mr-2" />
+        Open Claude Login Page
+      </a>
+      <Button variant="outline" size="sm" onClick={copyUrl}>
+        <Icon name="Copy" className="size-4 mr-1.5" />
+        {copied ? "Copied!" : "Copy Link"}
+      </Button>
+    </div>
+  );
+}
+
 function ClaudeAuthPage() {
   const { rpc, status, loading, error, refetch } = useAuthStatus();
   const [activeSession, setActiveSession] = useState<{
@@ -51,7 +99,6 @@ function ClaudeAuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const startLogin = async () => {
     setActionError(null);
@@ -105,189 +152,183 @@ function ClaudeAuthPage() {
   };
 
   const cleanCredentials = async () => {
-    if (!confirm("Clean corrupted credentials and reset dead session state?")) return;
+    if (!confirm("This will sign you out of Claude Code CLI, delete the credentials from Keychain, and clear dead session flags. Continue?")) return;
     try {
       await rpc.call("clean_credentials");
-      setActionSuccess("Cleaned credentials.");
+      setActionSuccess("Deleted Keychain credentials and cleared dead session flags.");
       refetch();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const copyUrl = () => {
-    if (!activeSession?.authUrl) return;
-    navigator.clipboard.writeText(activeSession.authUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const isLoggedIn = status?.loggedIn === true;
+  const isLoggedIn = status?.loggedIn && !status?.isExpired;
 
   return (
-    <div className="h-full min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto box-border w-full max-w-2xl px-4 pb-8 pt-4 md:px-6 md:pt-6 space-y-6">
-        {/* Header */}
+    <div className="flex-1 overflow-y-auto p-6 max-w-3xl mx-auto space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">Claude Code Auth</h1>
+          <p className="text-sm text-muted-foreground">
+            Manage headless Claude Code CLI credentials and remote OAuth sign-in.
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={loading}>
+          <Icon name="RefreshCcw" className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </Button>
+      </div>
+
+      {actionSuccess && (
+        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-4 py-3 text-sm text-emerald-600 dark:text-emerald-400">
+          {actionSuccess}
+        </div>
+      )}
+
+      {actionError && (
+        <div className="rounded-lg bg-destructive/10 border border-destructive/20 px-4 py-3 text-sm text-destructive">
+          {actionError}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-lg bg-destructive/10 border border-destructive/20 px-4 py-3 text-sm text-destructive">
+          Failed to load status: {error}
+        </div>
+      )}
+
+      {/* Auth Status Card */}
+      <div className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div
+              className={`size-3 rounded-full ${
+                isLoggedIn ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+            />
+            <span className="font-semibold text-base">
+              {isLoggedIn ? "Authenticated" : "Not Logged In"}
+            </span>
+          </div>
+          {status?.subscriptionType && (
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary uppercase">
+              {status.subscriptionType}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-sm border-t border-border">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">Claude Code Authentication</h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Manage remote and mobile login sessions for Claude Code CLI
-            </p>
+            <span className="text-muted-foreground text-xs block">Account Email</span>
+            <span className="font-medium">{status?.accountEmail ?? "Not signed in"}</span>
           </div>
-          <Button variant="outline" size="sm" onClick={refetch} disabled={loading}>
-            <Icon name="Loading" className={loading ? "animate-spin size-4" : "size-4"} />
-            <span className="ml-1.5 hidden sm:inline">Refresh</span>
-          </Button>
+          <div>
+            <span className="text-muted-foreground text-xs block">Auto-Refresh Token</span>
+            <span className="font-medium">
+              {status?.hasRefreshToken ? (
+                <span className="text-emerald-600 dark:text-emerald-400">Present (in Keychain)</span>
+              ) : (
+                <span className="text-amber-600 dark:text-amber-400">Missing (expires daily)</span>
+              )}
+            </span>
+          </div>
+          <div>
+            <span className="text-muted-foreground text-xs block">Session Status</span>
+            <span>
+              {status?.isExpired
+                ? "Expired"
+                : status?.expiresInMinutes !== null && status?.expiresInMinutes !== undefined
+                ? `${status.expiresInMinutes} minutes remaining`
+                : "Unknown"}
+            </span>
+          </div>
+          <div>
+            <span className="text-muted-foreground text-xs block">Provider Method</span>
+            <span>{status?.authMethod ?? "none"}</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground text-xs block">Refresh Token Expiry</span>
+            <span>
+              {status?.refreshTokenExpiresAt
+                ? new Date(status.refreshTokenExpiresAt).toLocaleDateString()
+                : "None"}
+            </span>
+          </div>
+          <div>
+            <span className="text-muted-foreground text-xs block">Dead OAuth Flag</span>
+            <span>
+              {status?.deadFlag ? (
+                <span className="text-amber-600 dark:text-amber-400 font-medium">Yes (Clean recommended)</span>
+              ) : (
+                "No"
+              )}
+            </span>
+          </div>
         </div>
 
-        {error && (
-          <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-            {error}
-          </div>
-        )}
+        <div className="pt-3 border-t border-border flex flex-wrap gap-2">
+          {!activeSession ? (
+            <>
+              <Button onClick={startLogin} disabled={submitting}>
+                <Icon name="Zap" className="size-4 mr-1.5" />
+                {isLoggedIn ? "Re-authenticate" : "Authenticate Now"}
+              </Button>
+              <Button variant="outline" onClick={cleanCredentials}>
+                Sign Out / Clean
+              </Button>
+            </>
+          ) : null}
+        </div>
+      </div>
 
-        {actionError && (
-          <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-            {actionError}
-          </div>
-        )}
-
-        {actionSuccess && (
-          <div className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-400">
-            {actionSuccess}
-          </div>
-        )}
-
-        {/* Status Card */}
-        <div className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-4">
+      {/* Active Login Flow */}
+      {activeSession && (
+        <div className="rounded-xl border-2 border-primary/50 bg-card p-5 shadow-md space-y-5">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div
-                className={`size-3 rounded-full ${
-                  isLoggedIn ? "bg-emerald-500 ring-4 ring-emerald-500/20" : "bg-amber-500 ring-4 ring-amber-500/20"
-                }`}
+            <h2 className="text-base font-semibold">Sign In with Claude</h2>
+            <Button variant="ghost" size="sm" onClick={cancelLogin}>
+              Cancel
+            </Button>
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-sm font-medium text-foreground">
+              Step 1: Open the Claude authorization page in your browser
+            </p>
+            <AuthUrlActionButtons authUrl={activeSession.authUrl} />
+          </div>
+
+          <form onSubmit={submitCode} className="space-y-3 pt-3 border-t border-border">
+            <label htmlFor="auth-code" className="text-sm font-medium text-foreground block">
+              Step 2: Paste the authorization code from the page
+            </label>
+            <div className="flex gap-2">
+              <Input
+                id="auth-code"
+                placeholder="Paste authorization code here..."
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                disabled={submitting}
+                className="flex-1 font-mono text-sm"
+                autoFocus
               />
-              <span className="font-medium text-sm">
-                {isLoggedIn ? "Authenticated" : "Authentication Required"}
-              </span>
-            </div>
-            {status?.subscriptionType && (
-              <span className="inline-flex items-center rounded-md bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
-                {status.subscriptionType}
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-sm border-t border-border">
-            <div>
-              <span className="text-muted-foreground text-xs block">Account Email</span>
-              <span className="font-medium">{status?.accountEmail ?? "Not signed in"}</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground text-xs block">Auto-Refresh Token</span>
-              <span className="font-medium">
-                {status?.hasRefreshToken ? (
-                  <span className="text-emerald-600 dark:text-emerald-400">Present (silent renew)</span>
+              <Button type="submit" disabled={submitting || !code.trim()}>
+                {submitting ? (
+                  <>
+                    <Icon name="Loading" className="size-4 mr-1.5 animate-spin" />
+                    Verifying…
+                  </>
                 ) : (
-                  <span className="text-amber-600 dark:text-amber-400">Missing (expires daily)</span>
+                  "Complete"
                 )}
-              </span>
-            </div>
-            <div>
-              <span className="text-muted-foreground text-xs block">Token Status</span>
-              <span>
-                {status?.isExpired
-                  ? "Expired"
-                  : status?.expiresInMinutes !== null && status?.expiresInMinutes !== undefined
-                  ? `${status.expiresInMinutes} minutes remaining`
-                  : "Unknown"}
-              </span>
-            </div>
-            <div>
-              <span className="text-muted-foreground text-xs block">Provider Method</span>
-              <span>{status?.authMethod ?? "none"}</span>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-border flex flex-wrap gap-2">
-            {!activeSession ? (
-              <>
-                <Button onClick={startLogin} disabled={submitting}>
-                  <Icon name="Zap" className="size-4 mr-1.5" />
-                  {isLoggedIn ? "Re-authenticate" : "Authenticate Now"}
-                </Button>
-                <Button variant="outline" onClick={cleanCredentials}>
-                  Clean State
-                </Button>
-              </>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Active Login Flow */}
-        {activeSession && (
-          <div className="rounded-xl border-2 border-primary/50 bg-card p-5 shadow-md space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Sign In with Claude</h2>
-              <Button variant="ghost" size="sm" onClick={cancelLogin}>
-                Cancel
               </Button>
             </div>
-
-            <div className="space-y-3">
-              <p className="text-sm font-medium text-foreground">
-                Step 1: Open the Claude authorization page in your browser
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <a
-                  href={activeSession.authUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2"
-                >
-                  <Icon name="Zap" className="size-4 mr-2" />
-                  Open Claude Login Page
-                </a>
-                <Button variant="outline" size="sm" onClick={copyUrl}>
-                  <Icon name="Copy" className="size-4 mr-1.5" />
-                  {copied ? "Copied!" : "Copy Link"}
-                </Button>
-              </div>
-            </div>
-
-            <form onSubmit={submitCode} className="space-y-3 pt-3 border-t border-border">
-              <label htmlFor="auth-code" className="text-sm font-medium text-foreground block">
-                Step 2: Paste the authorization code from the page
-              </label>
-              <div className="flex gap-2">
-                <Input
-                  id="auth-code"
-                  placeholder="Paste authorization code here..."
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  disabled={submitting}
-                  className="flex-1 font-mono text-sm"
-                  autoFocus
-                />
-                <Button type="submit" disabled={submitting || !code.trim()}>
-                  {submitting ? (
-                    <>
-                      <Icon name="Loading" className="size-4 mr-1.5 animate-spin" />
-                      Verifying…
-                    </>
-                  ) : (
-                    "Complete"
-                  )}
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                After authorizing in your browser, copy the code provided and paste it above to finish login.
-              </p>
-            </form>
-          </div>
-        )}
-      </div>
+            <p className="text-xs text-muted-foreground">
+              After authorizing in your browser, copy the code provided and paste it above to finish login.
+            </p>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
@@ -304,20 +345,12 @@ function ClaudeAuthInteraction({ interaction, submit, cancel }: PluginPendingInt
   };
   const [code, setCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!code.trim() || submitting) return;
     setSubmitting(true);
     submit({ code: code.trim() });
-  };
-
-  const copyUrl = () => {
-    if (!payload.authUrl) return;
-    navigator.clipboard.writeText(payload.authUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   return (
@@ -338,20 +371,7 @@ function ClaudeAuthInteraction({ interaction, submit, cancel }: PluginPendingInt
 
       {payload.authUrl && (
         <div className="space-y-2">
-          <div className="flex flex-wrap gap-2">
-            <a
-              href={payload.authUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 h-8 px-3 py-1.5"
-            >
-              1. Tap to Sign In on Claude.com
-            </a>
-            <Button variant="outline" size="sm" onClick={copyUrl} className="h-8 text-xs">
-              <Icon name="Copy" className="size-3.5 mr-1" />
-              {copied ? "Copied!" : "Copy Link"}
-            </Button>
-          </div>
+          <AuthUrlActionButtons authUrl={payload.authUrl} compact />
         </div>
       )}
 

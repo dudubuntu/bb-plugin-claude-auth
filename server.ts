@@ -3,8 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import type { BbPluginApi, PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
+import {
+  defineRpcContract,
+  type BbPluginApi,
+  type PluginCliContext,
+  type PluginCliResult,
+} from "@get-bb/plugin-sdk";
 import { z } from "zod";
+
+const PYTHON_BIN = "/usr/bin/python3";
 
 // Shared Protocol Constants between TypeScript backend and Python PTY bridge
 const PROTOCOL = {
@@ -36,7 +43,7 @@ export interface LoginResult {
   status?: AuthStatus;
 }
 
-export const rpcContract = {
+export const rpcContract = defineRpcContract({
   auth_status: {
     input: z.null(),
     output: authStatusSchema,
@@ -51,7 +58,7 @@ export const rpcContract = {
   submit_code: {
     input: z.object({
       sessionId: z.string(),
-      code: z.string(),
+      code: z.string().trim().min(1),
     }),
     output: z.object({
       success: z.boolean(),
@@ -67,7 +74,7 @@ export const rpcContract = {
     input: z.null(),
     output: z.object({ cleaned: z.boolean() }),
   },
-};
+});
 
 const AUTH_CHANGED_CHANNEL = "claude-auth-changed";
 const INTERACTION_RENDERER_ID = "claude-auth-interaction";
@@ -97,7 +104,7 @@ export function formatStatusText(status: AuthStatus): string {
     `  Logged In:         YES`,
     `  Account:           ${status.accountEmail ?? "Unknown"}`,
     `  Subscription:      ${status.subscriptionType ?? "Standard"}`,
-    `  Has Refresh Token: ${status.hasRefreshToken ? "YES (silently auto-renews)" : "NO (may expire daily)"}`,
+    `  Has Refresh Token: ${status.hasRefreshToken ? "YES (refresh token present)" : "NO (may expire daily)"}`,
   ];
 
   if (status.expiresInMinutes !== null && status.expiresInMinutes !== undefined) {
@@ -171,7 +178,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function fetchStatus(): Promise<AuthStatus> {
     return new Promise((resolve) => {
-      const proc = spawn("/usr/bin/python3", [pythonScript, "status"]);
+      const proc = spawn(PYTHON_BIN, [pythonScript, "status"]);
       let out = "";
       proc.stdout.on("data", (d) => {
         out += d.toString();
@@ -192,7 +199,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function cleanCredentials(): Promise<boolean> {
     return new Promise((resolve) => {
-      const proc = spawn("/usr/bin/python3", [pythonScript, "clean"]);
+      const proc = spawn(PYTHON_BIN, [pythonScript, "clean"]);
       proc.on("close", () => {
         resolve(true);
       });
@@ -205,7 +212,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function startLoginSession(): Promise<{ sessionId: string; authUrl: string }> {
     const sessionId = randomUUID();
     return new Promise((resolve, reject) => {
-      const proc = spawn("/usr/bin/python3", [pythonScript, "login"], {
+      const proc = spawn(PYTHON_BIN, [pythonScript, "login"], {
         stdio: ["pipe", "pipe", "pipe"],
       });
 
@@ -254,11 +261,11 @@ export default async function plugin(bb: BbPluginApi) {
                 session.resolveResult?.({ success: true, status: st });
                 cleanupSession(sessionId);
               });
-            } else if (stdoutBuf.includes(PROTOCOL.ERROR_PREFIX) || stdoutBuf.includes("Invalid code")) {
-              const errMatch = stdoutBuf.match(new RegExp(`(?:${PROTOCOL.ERROR_PREFIX}|Invalid code)[^\\r\\n]*`));
+            } else if (stdoutBuf.includes(PROTOCOL.ERROR_PREFIX)) {
+              const errMatch = stdoutBuf.match(new RegExp(`${PROTOCOL.ERROR_PREFIX}\\s*([^\\r\\n]+)`));
               session.resolveResult?.({
                 success: false,
-                error: errMatch ? errMatch[0] : "Authentication failed",
+                error: errMatch ? errMatch[1].trim() : "Authentication failed",
               });
               cleanupSession(sessionId);
             }
@@ -357,6 +364,12 @@ export default async function plugin(bb: BbPluginApi) {
   bb.agents.registerTool({
     name: "claude_auth_status",
     description: "Check the authentication status of the local Claude Code CLI, including whether auto-refresh tokens are valid or daily logout is occurring.",
+    presentation: {
+      label: {
+        pending: "Checking Claude auth status",
+        completed: "Checked Claude auth status",
+      },
+    },
     parameters: z.object({}),
     async execute() {
       const status = await fetchStatus();
@@ -367,12 +380,15 @@ export default async function plugin(bb: BbPluginApi) {
   bb.agents.registerTool({
     name: "claude_auth_login",
     description: "Initiate Claude Code CLI authentication. Opens an interactive OAuth flow accessible on mobile or remote browsers via Tailscale, allowing the user to sign in and submit the verification code.",
+    presentation: {
+      label: {
+        pending: "Starting Claude login session",
+        completed: "Started Claude login session",
+      },
+    },
     parameters: z.object({}),
     async execute(_params, { threadId }) {
       const status = await fetchStatus();
-      if (status.loggedIn && !status.isExpired && status.hasRefreshToken) {
-        return `Claude Code CLI is already logged in as ${status.accountEmail} (${status.subscriptionType}) with valid auto-refresh tokens.`;
-      }
 
       let session: { sessionId: string; authUrl: string };
       try {
@@ -437,7 +453,7 @@ export default async function plugin(bb: BbPluginApi) {
                     text: `✅ **Successfully authenticated Claude Code CLI!**\n` +
                       `- Account: ${res.status?.accountEmail ?? "Active"}\n` +
                       `- Subscription: ${res.status?.subscriptionType ?? "Standard"}\n` +
-                      `- Auto-refresh: ${res.status?.hasRefreshToken ? "Active (will no longer expire daily)" : "Standard"}\n\n` +
+                      `- Refresh token: ${res.status?.hasRefreshToken ? "Present in Keychain" : "Not present"}\n\n` +
                       `You can now run Claude commands and provider agents smoothly.`,
                     mentions: [],
                   },

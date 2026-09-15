@@ -21,4 +21,4 @@ The bundled agent skill enables assistant models to:
 
 ## Resetting credentials
 
-The plugin includes a clean command and button that removes invalid Claude Code entries from Keychain and clears dead OAuth flags from configuration files, allowing a clean sign-in when sessions get stuck.
+The plugin includes a clean command and button that signs out of Claude Code by deleting its Keychain credentials and clears dead OAuth flags from configuration files, allowing a fresh sign-in when sessions get stuck.

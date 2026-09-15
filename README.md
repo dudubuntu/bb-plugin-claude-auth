@@ -18,7 +18,7 @@ This plugin bridges that gap by managing Claude Code CLI authentication directly
 - **Remote / Mobile Login**: Tap **Sign In with Claude**, authenticate on your mobile browser, and submit the verification code back to BB without desktop interaction.
 - **Agent Integration**: Exposes `claude_auth_status` and `claude_auth_login` tools so coding agents can inspect auth health or prompt you with an interactive thread card.
 - **CLI Commands**: Manage authentication directly from the terminal via `bb claude-auth`.
-- **Clean Reset**: Clear dead OAuth flags or reset invalid Keychain entries with one click.
+- **Clean Reset**: Sign out of Claude Code CLI by deleting its Keychain entry and clearing dead OAuth flags with one click.
 
 ## CLI Commands
 
@@ -33,7 +33,7 @@ bb claude-auth login
 # Submit the verification code received from Claude sign-in
 bb claude-auth submit <sessionId> <code>
 
-# Clean corrupted Keychain credentials and reset dead OAuth flags
+# Sign out, delete Claude Code credentials from Keychain, and clear dead OAuth flags
 bb claude-auth clean
 ```
 
