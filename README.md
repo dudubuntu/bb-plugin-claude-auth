@@ -1,16 +1,17 @@
 # bb-plugin-claude-auth
 
-A BB plugin to inspect and manage Claude Code CLI authentication, renew expired credentials, and perform remote OAuth sign-in on mobile via Tailscale.
+A BB plugin to inspect and manage Claude Code CLI authentication, renew expired credentials, and perform remote OAuth sign-in on mobile or remote machines via Tailscale. Supports macOS and Linux / WSL.
 
 ## Background
 
 When running Claude Code CLI headlessly or accessing BB remotely on a phone via Tailscale, browser-based OAuth logins cannot open local desktop browsers directly. Furthermore, standard terminal pipes hang because the Claude CLI expects an interactive pseudo-terminal (PTY) to accept the authorization verification code.
 
 This plugin bridges that gap by managing Claude Code CLI authentication directly from BB:
-- Inspects real-time Keychain credentials, expiration timers, and auto-refresh token status.
+- Inspects real-time Keychain / secret keyring credentials, expiration timers, and auto-refresh token status.
 - Executes headless authentication inside a virtual PTY without hanging.
 - Presents the OAuth sign-in link and verification code form in the BB sidebar and directly inside agent conversation threads.
 - Exposes CLI commands and agent tools so assistants can verify login state and trigger authentication when sessions expire.
+- Cross-platform support across macOS and Linux (including WSL).
 
 ## Features
 
@@ -18,7 +19,7 @@ This plugin bridges that gap by managing Claude Code CLI authentication directly
 - **Remote / Mobile Login**: Tap **Sign In with Claude**, authenticate on your mobile browser, and submit the verification code back to BB without desktop interaction.
 - **Agent Integration**: Exposes `claude_auth_status` and `claude_auth_login` tools so coding agents can inspect auth health or prompt you with an interactive thread card.
 - **CLI Commands**: Manage authentication directly from the terminal via `bb claude-auth`.
-- **Clean Reset**: Sign out of Claude Code CLI by deleting its Keychain entry and clearing dead OAuth flags with one click.
+- **Clean Reset**: Sign out of Claude Code CLI by deleting its credentials and clearing dead OAuth flags with one click.
 
 ## CLI Commands
 
@@ -33,7 +34,7 @@ bb claude-auth login
 # Submit the verification code received from Claude sign-in
 bb claude-auth submit <sessionId> <code>
 
-# Sign out, delete Claude Code credentials from Keychain, and clear dead OAuth flags
+# Sign out, delete Claude Code credentials, and clear dead OAuth flags
 bb claude-auth clean
 ```
 
@@ -44,8 +45,8 @@ bb claude-auth clean
 
 ## Architecture
 
-- `server.ts`: Backend service registering RPC handlers, agent tools via `bb.agents.registerTool`, and the `bb claude-auth` CLI subcommand.
-- `scripts/pty_auth.py`: Lightweight Python helper utilizing standard library `pty` and `security` commands to interact headlessly with the Claude CLI and macOS Keychain.
+- `server.ts`: Backend service registering RPC handlers, agent tools via `bb.agents.registerTool`, and the `bb claude-auth` CLI subcommand. Resolves `python3` from PATH or `PYTHON_BIN`.
+- `scripts/pty_auth.py`: Lightweight Python helper utilizing standard library `pty` and native credential storage (`security` on macOS, `secret-tool` on Linux) to interact headlessly with the Claude CLI.
 - `app.tsx`: React frontend providing a dedicated NavPanel in the BB sidebar (`ClaudeAuthPage`) and an interactive thread form (`ClaudeAuthInteraction`).
 - `skills/claude-auth/SKILL.md`: Skill instructions allowing BB agents to understand and assist with Claude CLI authentication.
 

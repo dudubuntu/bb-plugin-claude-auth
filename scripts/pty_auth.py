@@ -9,6 +9,7 @@ import time
 import json
 import subprocess
 import tempfile
+import shutil
 
 AUTH_URL_PREFIX = "AUTH_URL:"
 CODE_PREFIX = "CODE:"
@@ -17,7 +18,7 @@ ERROR_PREFIX = "ERROR:"
 CANCEL_CMD = "CANCEL"
 
 def get_auth_status():
-    """Inspects claude auth status and keychain credentials."""
+    """Inspects claude auth status and system credential store (macOS Keychain or Linux Secret Service)."""
     status = {
         "loggedIn": False,
         "authMethod": "none",
@@ -38,6 +39,10 @@ def get_auth_status():
             data = json.loads(res.stdout)
             status["loggedIn"] = bool(data.get("loggedIn"))
             status["authMethod"] = data.get("authMethod", "none")
+            if data.get("email"):
+                status["accountEmail"] = data.get("email")
+            if data.get("subscriptionType"):
+                status["subscriptionType"] = data.get("subscriptionType")
     except Exception:
         pass
 
@@ -48,25 +53,46 @@ def get_auth_status():
             with open(claude_json_path, "r") as f:
                 cdata = json.load(f)
                 oauth = cdata.get("oauthAccount") or {}
-                if oauth.get("emailAddress"):
+                if not status["accountEmail"] and oauth.get("emailAddress"):
                     status["accountEmail"] = oauth.get("emailAddress")
-                if oauth.get("organizationType"):
+                if not status["subscriptionType"] and oauth.get("organizationType"):
                     status["subscriptionType"] = oauth.get("organizationType")
                 if cdata.get("bridgeOauthDeadExpiresAt"):
                     status["deadFlag"] = True
     except Exception:
         pass
 
-    # 3. Read macOS Keychain
-    try:
-        res = subprocess.run(
-            ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-        if res.returncode == 0 and res.stdout.strip():
-            kdata = json.loads(res.stdout.strip())
+    # 3. Read platform credential store (macOS Keychain or Linux Secret Service)
+    raw_creds = None
+    if sys.platform == "darwin":
+        try:
+            res = subprocess.run(
+                ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                raw_creds = res.stdout.strip()
+        except Exception:
+            pass
+    elif sys.platform.startswith("linux"):
+        if shutil.which("secret-tool"):
+            try:
+                res = subprocess.run(
+                    ["secret-tool", "lookup", "service", "Claude Code-credentials"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    raw_creds = res.stdout.strip()
+            except Exception:
+                pass
+
+    if raw_creds:
+        try:
+            kdata = json.loads(raw_creds)
             oauth = kdata.get("claudeAiOauth") or {}
             
             exp = oauth.get("expiresAt")
@@ -89,8 +115,12 @@ def get_auth_status():
                 
             if oauth.get("subscriptionType") and not status["subscriptionType"]:
                 status["subscriptionType"] = oauth.get("subscriptionType")
-    except Exception:
-        pass
+        except Exception:
+            pass
+    else:
+        # Fallback when raw credentials are not accessible (e.g. headless Linux or WSL without secret-tool)
+        if status["loggedIn"]:
+            status["isExpired"] = False
 
     return status
 
@@ -99,8 +129,13 @@ def cmd_status():
     print(json.dumps(st))
 
 def cmd_clean():
-    """Removes Keychain entry and atomically clears dead OAuth flags from ~/.claude.json."""
-    subprocess.run(["security", "delete-generic-password", "-s", "Claude Code-credentials"], capture_output=True)
+    """Removes Keychain/keyring entry and atomically clears dead OAuth flags from ~/.claude.json."""
+    if sys.platform == "darwin":
+        subprocess.run(["security", "delete-generic-password", "-s", "Claude Code-credentials"], capture_output=True)
+    elif sys.platform.startswith("linux"):
+        if shutil.which("secret-tool"):
+            subprocess.run(["secret-tool", "clear", "service", "Claude Code-credentials"], capture_output=True)
+
     try:
         claude_json_path = os.path.expanduser("~/.claude.json")
         if os.path.exists(claude_json_path):

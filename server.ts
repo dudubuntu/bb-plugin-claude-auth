@@ -11,7 +11,7 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-const PYTHON_BIN = "/usr/bin/python3";
+const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
 
 // Shared Protocol Constants between TypeScript backend and Python PTY bridge
 const PROTOCOL = {
@@ -453,7 +453,7 @@ export default async function plugin(bb: BbPluginApi) {
                     text: `✅ **Successfully authenticated Claude Code CLI!**\n` +
                       `- Account: ${res.status?.accountEmail ?? "Active"}\n` +
                       `- Subscription: ${res.status?.subscriptionType ?? "Standard"}\n` +
-                      `- Refresh token: ${res.status?.hasRefreshToken ? "Present in Keychain" : "Not present"}\n\n` +
+                      `- Refresh token: ${res.status?.hasRefreshToken ? "Present (in Keychain/keyring)" : "Not present"}\n\n` +
                       `You can now run Claude commands and provider agents smoothly.`,
                     mentions: [],
                   },
@@ -508,7 +508,7 @@ export default async function plugin(bb: BbPluginApi) {
 
       if (sub === "clean") {
         await cleanCredentials();
-        const msg = "Cleaned up Claude Code credentials from Keychain and reset dead OAuth flags in ~/.claude.json.\nRun `bb claude-auth login` to re-authenticate.";
+        const msg = "Cleaned up Claude Code credentials and reset dead OAuth flags in ~/.claude.json.\nRun `bb claude-auth login` to re-authenticate.";
         return { exitCode: 0, stdout: msg + "\n" };
       }
 
