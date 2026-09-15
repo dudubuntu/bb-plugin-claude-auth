@@ -226,7 +226,7 @@ function ClaudeAuthPage() {
             <span className="text-muted-foreground text-xs block">Auto-Refresh Token</span>
             <span className="font-medium">
               {status?.hasRefreshToken ? (
-                <span className="text-emerald-600 dark:text-emerald-400">Present (in Keychain/keyring)</span>
+                <span className="text-emerald-600 dark:text-emerald-400">Present (in credential store)</span>
               ) : (
                 <span className="text-amber-600 dark:text-amber-400">Missing (expires daily)</span>
               )}

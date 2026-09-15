@@ -453,7 +453,7 @@ export default async function plugin(bb: BbPluginApi) {
                     text: `✅ **Successfully authenticated Claude Code CLI!**\n` +
                       `- Account: ${res.status?.accountEmail ?? "Active"}\n` +
                       `- Subscription: ${res.status?.subscriptionType ?? "Standard"}\n` +
-                      `- Refresh token: ${res.status?.hasRefreshToken ? "Present (in Keychain/keyring)" : "Not present"}\n\n` +
+                      `- Refresh token: ${res.status?.hasRefreshToken ? "Present (in credential store)" : "Not present"}\n\n` +
                       `You can now run Claude commands and provider agents smoothly.`,
                     mentions: [],
                   },

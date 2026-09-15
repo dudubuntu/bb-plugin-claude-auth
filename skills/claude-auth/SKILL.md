@@ -14,7 +14,7 @@ Inspect and manage Claude Code CLI credentials and remote authentication on macO
 - **CLI `bb claude-auth status [--json]`**: Print current status in terminal.
 - **CLI `bb claude-auth login`**: Generate a sign-in URL for browser login and return the session ID.
 - **CLI `bb claude-auth submit <sessionId> <code>`**: Submit the OAuth verification code from the sign-in URL to complete authentication from the terminal.
-- **CLI `bb claude-auth clean`**: Delete Claude Code credentials from Keychain/keyring (signs out) and reset dead session flags.
+- **CLI `bb claude-auth clean`**: Delete Claude Code credentials from credential store (signs out) and reset dead session flags.
 
 ## When to Use
 
