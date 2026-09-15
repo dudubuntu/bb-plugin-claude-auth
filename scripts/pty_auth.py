@@ -8,6 +8,13 @@ import signal
 import time
 import json
 import subprocess
+import tempfile
+
+AUTH_URL_PREFIX = "AUTH_URL:"
+CODE_PREFIX = "CODE:"
+SUCCESS_PREFIX = "SUCCESS:"
+ERROR_PREFIX = "ERROR:"
+CANCEL_CMD = "CANCEL"
 
 def get_auth_status():
     """Inspects claude auth status and keychain credentials."""
@@ -31,7 +38,7 @@ def get_auth_status():
             data = json.loads(res.stdout)
             status["loggedIn"] = bool(data.get("loggedIn"))
             status["authMethod"] = data.get("authMethod", "none")
-    except Exception as e:
+    except Exception:
         pass
 
     # 2. Read ~/.claude.json
@@ -92,7 +99,7 @@ def cmd_status():
     print(json.dumps(st))
 
 def cmd_clean():
-    """Removes broken Keychain entry and cleans dead flags from ~/.claude.json."""
+    """Removes Keychain entry and atomically clears dead OAuth flags from ~/.claude.json."""
     subprocess.run(["security", "delete-generic-password", "-s", "Claude Code-credentials"], capture_output=True)
     try:
         claude_json_path = os.path.expanduser("~/.claude.json")
@@ -105,15 +112,18 @@ def cmd_clean():
                     del cdata[k]
                     changed = True
             if changed:
-                with open(claude_json_path, "w") as f:
-                    json.dump(cdata, f, indent=2)
+                dir_name = os.path.dirname(claude_json_path)
+                with tempfile.NamedTemporaryFile("w", dir=dir_name, delete=False) as tf:
+                    json.dump(cdata, tf, indent=2)
+                    temp_name = tf.name
+                os.replace(temp_name, claude_json_path)
     except Exception:
         pass
     print(json.dumps({"cleaned": True}))
 
 def cmd_login():
     """Runs claude auth login in a pty, outputs AUTH_URL, waits for CODE on stdin, feeds it."""
-    # Ensure stdout is unbuffered
+    # Ensure stdout is line-buffered
     sys.stdout.reconfigure(line_buffering=True)
     
     master, slave = pty.openpty()
@@ -144,9 +154,14 @@ def cmd_login():
                     break
             except OSError:
                 break
+        else:
+            # Check if child died early
+            ret = os.waitpid(pid, os.WNOHANG)
+            if ret and ret[0] != 0:
+                break
 
     if not auth_url:
-        print("ERROR: Could not get authorization URL from Claude CLI", flush=True)
+        print(f"{ERROR_PREFIX} Could not get authorization URL from Claude CLI", flush=True)
         try:
             os.kill(pid, signal.SIGKILL)
         except Exception:
@@ -154,12 +169,12 @@ def cmd_login():
         os.close(master)
         sys.exit(1)
 
-    print(f"AUTH_URL: {auth_url}", flush=True)
+    print(f"{AUTH_URL_PREFIX} {auth_url}", flush=True)
 
     # Step 2: Read command from stdin
     # Expect: CODE: <auth_code> OR CANCEL
     line = sys.stdin.readline()
-    if not line or line.strip() == "CANCEL":
+    if not line or line.strip() == CANCEL_CMD:
         try:
             os.kill(pid, signal.SIGKILL)
         except Exception:
@@ -169,41 +184,47 @@ def cmd_login():
         sys.exit(0)
 
     code = line.strip()
-    if code.startswith("CODE:"):
-        code = code[5:].strip()
+    if code.startswith(CODE_PREFIX):
+        code = code[len(CODE_PREFIX):].strip()
 
     # Step 3: Write code to PTY
     os.write(master, (code + "\n").encode("utf-8"))
 
-    # Step 4: Wait for result
+    # Step 4: Wait for completion
     result_buf = ""
     start_time = time.time()
-    success = False
     error_msg = None
 
-    while time.time() - start_time < 15:
+    while time.time() - start_time < 20:
+        # Check if login succeeded according to system status
+        st = get_auth_status()
+        if st.get("loggedIn") and not st.get("isExpired"):
+            print(f"{SUCCESS_PREFIX} {json.dumps(st)}", flush=True)
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
+            os.close(master)
+            sys.exit(0)
+
         r, _, _ = select.select([master], [], [], 0.5)
         if r:
             try:
                 chunk = os.read(master, 1024).decode("utf-8", errors="replace")
                 result_buf += chunk
                 lower = result_buf.lower()
-                if "invalid code" in lower or "error" in lower or "failed" in lower:
-                    error_msg = result_buf.strip().replace("\r\n", " ").replace("\n", " ")
-                    break
-                if "logged in" in lower or "success" in lower:
-                    success = True
+                if "invalid code" in lower or "oauth error" in lower or "failed to authenticate" in lower:
+                    error_msg = "Invalid authorization code or authentication rejected"
                     break
             except OSError:
                 break
         else:
-            # Check if process exited
             ret = os.waitpid(pid, os.WNOHANG)
             if ret and ret[0] != 0:
-                if ret[1] == 0:
-                    success = True
-                else:
-                    error_msg = f"Process exited with code {ret[1]}"
+                # Process exited
+                exit_code = os.waitstatus_to_exitcode(ret[1]) if hasattr(os, "waitstatus_to_exitcode") else ret[1]
+                if exit_code != 0 and not error_msg:
+                    error_msg = f"Claude authentication process exited with code {exit_code}"
                 break
 
     try:
@@ -212,15 +233,15 @@ def cmd_login():
         pass
     os.close(master)
 
-    # Re-check status to verify
+    # Final check of status
     time.sleep(0.5)
     st = get_auth_status()
-    if st.get("loggedIn"):
-        print(f"SUCCESS: {json.dumps(st)}", flush=True)
+    if st.get("loggedIn") and not st.get("isExpired"):
+        print(f"{SUCCESS_PREFIX} {json.dumps(st)}", flush=True)
     elif error_msg:
-        print(f"ERROR: {error_msg}", flush=True)
+        print(f"{ERROR_PREFIX} {error_msg}", flush=True)
     else:
-        print(f"RESULT_RAW: {result_buf.strip()}", flush=True)
+        print(f"{ERROR_PREFIX} Authentication timed out or code was rejected", flush=True)
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

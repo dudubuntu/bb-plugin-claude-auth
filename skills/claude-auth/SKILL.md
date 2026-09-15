@@ -11,8 +11,9 @@ Inspect and manage Claude Code CLI credentials and remote authentication.
 
 - **Agent Tool `claude_auth_status`**: Inspects whether Claude Code is logged in, token expiration time, and whether an auto-renew refresh token exists.
 - **Agent Tool `claude_auth_login`**: Starts authentication and puts an interactive login card on screen in the chat composer so the user can authenticate directly from their mobile browser or remote device.
-- **CLI `bb claude-auth status`**: Print current status in terminal.
-- **CLI `bb claude-auth login`**: Generate a sign-in URL for browser login.
+- **CLI `bb claude-auth status [--json]`**: Print current status in terminal.
+- **CLI `bb claude-auth login`**: Generate a sign-in URL for browser login and return the session ID.
+- **CLI `bb claude-auth submit <sessionId> <code>`**: Submit the OAuth verification code from the sign-in URL to complete authentication from the terminal.
 - **CLI `bb claude-auth clean`**: Clean up corrupted Keychain entries or dead session flags.
 
 ## When to Use
