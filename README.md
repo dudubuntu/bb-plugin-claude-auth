@@ -11,7 +11,6 @@ This plugin bridges that gap by managing Claude Code CLI authentication directly
 - Executes headless authentication inside a virtual PTY without hanging.
 - Presents the OAuth sign-in link and verification code form in the BB sidebar and directly inside agent conversation threads.
 - Exposes CLI commands and agent tools so assistants can verify login state and trigger authentication when sessions expire.
-- Cross-platform support across macOS and Linux (including WSL).
 
 ## Features
 
@@ -46,7 +45,7 @@ bb claude-auth clean
 ## Architecture
 
 - `server.ts`: Backend service registering RPC handlers, agent tools via `bb.agents.registerTool`, and the `bb claude-auth` CLI subcommand. Resolves `python3` from PATH or `PYTHON_BIN`.
-- `scripts/pty_auth.py`: Lightweight Python helper utilizing standard library `pty` and native credential storage (`security` on macOS, `secret-tool` on Linux) to interact headlessly with the Claude CLI.
+- `scripts/pty_auth.py`: Lightweight Python helper utilizing standard library `pty` and native credential storage (`security` on macOS, credentials file and `secret-tool` on Linux) to interact headlessly with the Claude CLI.
 - `app.tsx`: React frontend providing a dedicated NavPanel in the BB sidebar (`ClaudeAuthPage`) and an interactive thread form (`ClaudeAuthInteraction`).
 - `skills/claude-auth/SKILL.md`: Skill instructions allowing BB agents to understand and assist with Claude CLI authentication.
 

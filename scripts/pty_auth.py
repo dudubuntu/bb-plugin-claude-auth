@@ -17,8 +17,63 @@ SUCCESS_PREFIX = "SUCCESS:"
 ERROR_PREFIX = "ERROR:"
 CANCEL_CMD = "CANCEL"
 
+SERVICE_NAME = "Claude Code-credentials"
+LINUX_CREDENTIALS_PATH = os.path.expanduser("~/.claude/.credentials.json")
+
+def read_platform_credentials():
+    """Reads raw JSON credentials from macOS Keychain or Linux credentials file / Secret Service."""
+    if sys.platform == "darwin":
+        try:
+            res = subprocess.run(
+                ["security", "find-generic-password", "-s", SERVICE_NAME, "-w"],
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip()
+        except Exception:
+            pass
+    elif sys.platform.startswith("linux"):
+        # On Linux/WSL, Claude Code stores credentials in ~/.claude/.credentials.json
+        try:
+            if os.path.exists(LINUX_CREDENTIALS_PATH):
+                with open(LINUX_CREDENTIALS_PATH, "r") as f:
+                    content = f.read().strip()
+                    if content:
+                        return content
+        except Exception:
+            pass
+        # Fallback to secret-tool if available
+        if shutil.which("secret-tool"):
+            try:
+                res = subprocess.run(
+                    ["secret-tool", "lookup", "service", SERVICE_NAME],
+                    capture_output=True,
+                    text=True,
+                    timeout=5
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    return res.stdout.strip()
+            except Exception:
+                pass
+    return None
+
+def delete_platform_credentials():
+    """Deletes stored credentials from macOS Keychain or Linux credentials file / Secret Service."""
+    if sys.platform == "darwin":
+        subprocess.run(["security", "delete-generic-password", "-s", SERVICE_NAME], capture_output=True)
+    elif sys.platform.startswith("linux"):
+        try:
+            if os.path.exists(LINUX_CREDENTIALS_PATH):
+                os.remove(LINUX_CREDENTIALS_PATH)
+        except Exception:
+            pass
+        if shutil.which("secret-tool"):
+            subprocess.run(["secret-tool", "clear", "service", SERVICE_NAME], capture_output=True)
+
 def get_auth_status():
-    """Inspects claude auth status and system credential store (macOS Keychain or Linux Secret Service)."""
+    """Inspects claude auth status and system credential store (macOS Keychain or Linux file / Secret Service)."""
     status = {
         "loggedIn": False,
         "authMethod": "none",
@@ -39,10 +94,6 @@ def get_auth_status():
             data = json.loads(res.stdout)
             status["loggedIn"] = bool(data.get("loggedIn"))
             status["authMethod"] = data.get("authMethod", "none")
-            if data.get("email"):
-                status["accountEmail"] = data.get("email")
-            if data.get("subscriptionType"):
-                status["subscriptionType"] = data.get("subscriptionType")
     except Exception:
         pass
 
@@ -53,43 +104,17 @@ def get_auth_status():
             with open(claude_json_path, "r") as f:
                 cdata = json.load(f)
                 oauth = cdata.get("oauthAccount") or {}
-                if not status["accountEmail"] and oauth.get("emailAddress"):
+                if oauth.get("emailAddress"):
                     status["accountEmail"] = oauth.get("emailAddress")
-                if not status["subscriptionType"] and oauth.get("organizationType"):
+                if oauth.get("organizationType"):
                     status["subscriptionType"] = oauth.get("organizationType")
                 if cdata.get("bridgeOauthDeadExpiresAt"):
                     status["deadFlag"] = True
     except Exception:
         pass
 
-    # 3. Read platform credential store (macOS Keychain or Linux Secret Service)
-    raw_creds = None
-    if sys.platform == "darwin":
-        try:
-            res = subprocess.run(
-                ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            if res.returncode == 0 and res.stdout.strip():
-                raw_creds = res.stdout.strip()
-        except Exception:
-            pass
-    elif sys.platform.startswith("linux"):
-        if shutil.which("secret-tool"):
-            try:
-                res = subprocess.run(
-                    ["secret-tool", "lookup", "service", "Claude Code-credentials"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5
-                )
-                if res.returncode == 0 and res.stdout.strip():
-                    raw_creds = res.stdout.strip()
-            except Exception:
-                pass
-
+    # 3. Read platform credentials
+    raw_creds = read_platform_credentials()
     if raw_creds:
         try:
             kdata = json.loads(raw_creds)
@@ -117,8 +142,8 @@ def get_auth_status():
                 status["subscriptionType"] = oauth.get("subscriptionType")
         except Exception:
             pass
-    else:
-        # Fallback when raw credentials are not accessible (e.g. headless Linux or WSL without secret-tool)
+    elif sys.platform.startswith("linux"):
+        # Fallback for Linux/WSL if credentials file is inaccessible but CLI confirms logged in
         if status["loggedIn"]:
             status["isExpired"] = False
 
@@ -130,11 +155,7 @@ def cmd_status():
 
 def cmd_clean():
     """Removes Keychain/keyring entry and atomically clears dead OAuth flags from ~/.claude.json."""
-    if sys.platform == "darwin":
-        subprocess.run(["security", "delete-generic-password", "-s", "Claude Code-credentials"], capture_output=True)
-    elif sys.platform.startswith("linux"):
-        if shutil.which("secret-tool"):
-            subprocess.run(["secret-tool", "clear", "service", "Claude Code-credentials"], capture_output=True)
+    delete_platform_credentials()
 
     try:
         claude_json_path = os.path.expanduser("~/.claude.json")
