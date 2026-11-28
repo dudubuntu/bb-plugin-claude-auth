@@ -72,6 +72,22 @@ def delete_platform_credentials():
         if shutil.which("secret-tool"):
             subprocess.run(["secret-tool", "clear", "service", SERVICE_NAME], capture_output=True)
 
+def _long_lived_oauth_token():
+    """Return the host's long-lived Claude OAuth token without printing it."""
+    token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
+    if token:
+        return token
+    for path in ("/root/secrets/claude-oauth.env", "/root/secrets/claude.env"):
+        try:
+            with open(path) as f:
+                for line in f:
+                    if line.strip().startswith("CLAUDE_CODE_OAUTH_TOKEN="):
+                        return line.split("=", 1)[1].strip().strip("\"'")
+        except Exception:
+            pass
+    return ""
+
+
 def get_auth_status():
     """Inspects claude auth status and system credential store (macOS Keychain or Linux file / Secret Service)."""
     status = {
@@ -146,6 +162,28 @@ def get_auth_status():
         # Fallback for Linux/WSL if credentials file is inaccessible but CLI confirms logged in
         if status["loggedIn"]:
             status["isExpired"] = False
+
+    # A long-lived OAuth token may be installed for the host (tilde env file) but is
+    # not present in the plugin server process environment. Validate it through the
+    # CLI so the panel does not report a false logout when session credentials expire.
+    oat = _long_lived_oauth_token()
+    if oat and (not status["loggedIn"] or status["isExpired"]):
+        try:
+            env = os.environ.copy()
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = oat
+            res = subprocess.run(
+                ["claude", "auth", "status"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                env=env,
+            )
+            if res.returncode == 0 and json.loads(res.stdout).get("loggedIn"):
+                status["loggedIn"] = True
+                status["authMethod"] = "oauth_token"
+                status["isExpired"] = False
+        except Exception:
+            pass
 
     return status
 
@@ -252,7 +290,7 @@ def cmd_login():
     success = False
     error_msg = None
 
-    while time.time() - start_time < 30:
+    while time.time() - start_time < 90:
         r, _, _ = select.select([master], [], [], 0.5)
         if r:
             try:

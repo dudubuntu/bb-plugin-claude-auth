@@ -224,7 +224,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (!resolved) {
           reject(new Error("Timeout waiting for Claude authorization URL"));
         }
-      }, 300_000); // 5 minutes
+      }, 1_800_000); // 30 minutes: phone users need time to authorize and paste the code
 
       proc.stdout.on("data", (chunk) => {
         stdoutBuf += chunk.toString();
